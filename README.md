@@ -21,13 +21,13 @@ Basically the same as Jep 540
 ### valid JSON
 
 ```bash
-cat test.json | java -jar Json540-1.0.0.jar
+cat test.json | java -jar Json540-1.0.2.jar
 ```
 
 #### Windows
 
 ```bash
-type test.json | java -jar Json540-1.0.0.jar
+type test.json | java -jar Json540-1.0.2.jar
 ```
 
 ### Exit code
@@ -39,3 +39,9 @@ type test.json | java -jar Json540-1.0.0.jar
 ## License
 
 MIT
+
+## Import
+
+```groovy
+implementation "ci.pc.aide:Json540:1.0.2"
+```
