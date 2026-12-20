@@ -1,0 +1,56 @@
+
+plugins {
+	id "java"
+}
+
+java {
+	toolchain {
+		languageVersion = JavaLanguageVersion.of(21)
+	}
+	withSourcesJar()
+}
+
+group = "dev.aide"
+version = "${project.mod_version}"
+
+repositories {
+	mavenCentral()
+	maven {
+		name = "Fabric"
+		url = "https://maven.fabricmc.net/"
+	}
+	maven {
+		name = "jitpack"
+		url = "https://jitpack.io"
+	}
+	maven {
+		name = "cursemaven"
+		url = "https://www.cursemaven.com"
+	}
+	maven {
+		name = "Modrinth"
+		url = "https://api.modrinth.com/maven"
+	}
+}
+
+jar {
+	manifest {
+		attributes(
+			"Main-Class": "${project.group}.${project.mod_package}.Main",
+			"Implementation-Version": "${project.mod_version}"
+		)
+	}
+	exclude "META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA"
+}
+
+processResources {
+	def modVersion = "${project.mod_version}"
+	def d = new Date().format("yyyy-MM-dd")
+	inputs.property "version", modVersion
+	filesMatching("dev/aide/json.json") {
+		filter {
+			line -> line.replace('${version}', modVersion)
+					.replace('${date}', d)
+		}
+	}
+}

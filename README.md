@@ -1,0 +1,41 @@
+# Json540
+
+A simple Json library for Java
+
+## Requirements
+ - JDK 21 or newer
+ - HighIq
+ 
+## Build
+
+```bash
+./gradlew build
+```
+
+## Usage
+
+Basically the same as Jep 540
+
+## CLI validator
+
+### valid JSON
+
+```bash
+cat test.json | java -jar Json540-1.0.0.jar
+```
+
+#### Windows
+
+```bash
+type test.json | java -jar Json540-1.0.0.jar
+```
+
+### Exit code
+
+ - 0: valid JSON
+ - 3: JSON syntax / validation error
+ - 4: I/O error
+
+## License
+
+MIT
