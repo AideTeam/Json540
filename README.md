@@ -32,8 +32,8 @@ type test.json | java -jar Json540-1.0.2.jar
 
 ### Exit code
 
- - 0: valid JSON
- - 3: JSON syntax / validation error
+ - 0: valid Json
+ - 3: Json syntax / validation error
  - 4: I/O error
 
 ## License
@@ -44,4 +44,6 @@ MIT
 
 ```groovy
 implementation "ci.pc.aide:Json540:1.0.2"
+//or
+implementation "com.github.AideTeam:Json540:1.0.2"
 ```
