@@ -1,6 +1,7 @@
 
 plugins {
 	id "java"
+	id "maven-publish"
 }
 
 java {
@@ -10,7 +11,7 @@ java {
 	withSourcesJar()
 }
 
-group = "dev.aide"
+group = "aide.pc.ci"
 version = "${project.mod_version}"
 
 repositories {
@@ -36,7 +37,7 @@ repositories {
 jar {
 	manifest {
 		attributes(
-			"Main-Class": "${project.group}.${project.mod_package}.Main",
+			"Main-Class": "dev.aide.${project.mod_package}.Main",
 			"Implementation-Version": "${project.mod_version}"
 		)
 	}
@@ -51,6 +52,25 @@ processResources {
 		filter {
 			line -> line.replace('${version}', modVersion)
 					.replace('${date}', d)
+		}
+	}
+}
+
+publishing {
+	publications {
+		maven(MavenPublication) {
+			from components.java
+			pom {
+				name = "Json540"
+				description = "A simple Json library for Java"
+				url = "https://github.com/AideTeam/Json540"
+				licenses {
+					license {
+						name = "MIT License"
+						url = "https://opensource.org/licenses/MIT"
+					}
+				}
+			}
 		}
 	}
 }
