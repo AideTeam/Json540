@@ -11,7 +11,7 @@ java {
 	withSourcesJar()
 }
 
-group = "aide.pc.ci"
+group = "ci.pc.aide"
 version = "${project.mod_version}"
 
 repositories {
