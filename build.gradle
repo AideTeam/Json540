@@ -37,7 +37,7 @@ repositories {
 jar {
 	manifest {
 		attributes(
-			"Main-Class": "dev.aide.${project.mod_package}.Main",
+			"Main-Class": "${project.mod_package}.Main",
 			"Implementation-Version": "${project.mod_version}"
 		)
 	}
@@ -46,12 +46,10 @@ jar {
 
 processResources {
 	def modVersion = "${project.mod_version}"
-	def d = new Date().format("yyyy-MM-dd")
 	inputs.property "version", modVersion
 	filesMatching("dev/aide/json.json") {
 		filter {
 			line -> line.replace('${version}', modVersion)
-					.replace('${date}', d)
 		}
 	}
 }

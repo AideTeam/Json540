@@ -26,7 +26,7 @@ cat test.json | java -jar Json540-1.0.2.jar
 
 #### Windows
 
-```bash
+```Bash
 type test.json | java -jar Json540-1.0.2.jar
 ```
 
@@ -42,8 +42,9 @@ MIT
 
 ## Import
 
-```groovy
-implementation "ci.pc.aide:Json540:1.0.2"
+```Groovy
+//Jitpack
+implementation "ci.pc.aide:Json540:1.0.0" 
 //or
-implementation "com.github.AideTeam:Json540:1.0.2"
+implementation "com.github.AideTeam:Json540:1.0.0"
 ```
