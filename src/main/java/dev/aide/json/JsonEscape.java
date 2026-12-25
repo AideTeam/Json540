@@ -10,7 +10,9 @@ package dev.aide.json;
  * <p>The escape set follows RFC 8259: quotation mark, reverse solidus, and all
  * characters strictly below U+0020. Following ECMA-404 / {@code JSON.stringify}
  * practice, U+2028 and U+2029 are escaped as well so the emitted text is also
- * safe to embed in JavaScript source.
+ * safe to embed in JavaScript source. Unpaired surrogate code units, which
+ * RFC 8259's grammar permits even though they cannot be encoded as UTF-8, are
+ * also escaped so the generated text contains only well-formed Unicode.
  */
 final class JsonEscape {
 
@@ -23,8 +25,15 @@ final class JsonEscape {
     static String escape(String s) {
         int i = 0;
         int n = s.length();
-        while (i < n && !needsEscape(s.charAt(i))) {
-            i++;
+        while (i < n) {
+            char c = s.charAt(i);
+            if (Character.isHighSurrogate(c) && i + 1 < n && Character.isLowSurrogate(s.charAt(i + 1))) {
+                i += 2;
+            } else if (needsEscape(c) || Character.isSurrogate(c)) {
+                break;
+            } else {
+                i++;
+            }
         }
         if (i == n) {
             return s;
@@ -33,25 +42,28 @@ final class JsonEscape {
         sb.append(s, 0, i);
         for (; i < n; i++) {
             char c = s.charAt(i);
-            switch (c) {
-                case '"' -> sb.append("\\\"");
-                case '\\' -> sb.append("\\\\");
-                case '\b' -> sb.append("\\b");
-                case '\f' -> sb.append("\\f");
-                case '\n' -> sb.append("\\n");
-                case '\r' -> sb.append("\\r");
-                case '\t' -> sb.append("\\t");
-                default -> {
-                    if (needsEscape(c)) {
-                        sb.append("\\u")
-                                .append(HEX[(c >>> 12) & 0xF])
-                                .append(HEX[(c >>> 8) & 0xF])
-                                .append(HEX[(c >>> 4) & 0xF])
-                                .append(HEX[c & 0xF]);
-                    } else {
-                        sb.append(c);
-                    }
+            if (Character.isHighSurrogate(c) && i + 1 < n && Character.isLowSurrogate(s.charAt(i + 1))) {
+                sb.append(c).append(s.charAt(i + 1));
+                i++;
+                continue;
+            }
+            if (needsEscape(c) || Character.isSurrogate(c)) {
+                switch (c) {
+                    case '"' -> sb.append("\\\"");
+                    case '\\' -> sb.append("\\\\");
+                    case '\b' -> sb.append("\\b");
+                    case '\f' -> sb.append("\\f");
+                    case '\n' -> sb.append("\\n");
+                    case '\r' -> sb.append("\\r");
+                    case '\t' -> sb.append("\\t");
+                    default -> sb.append("\\u")
+                            .append(HEX[(c >>> 12) & 0xF])
+                            .append(HEX[(c >>> 8) & 0xF])
+                            .append(HEX[(c >>> 4) & 0xF])
+                            .append(HEX[c & 0xF]);
                 }
+            } else {
+                sb.append(c);
             }
         }
         return sb.toString();

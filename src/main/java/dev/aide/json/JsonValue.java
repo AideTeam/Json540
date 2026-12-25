@@ -14,8 +14,9 @@ import java.util.Optional;
  *
  * <p>Access and conversion methods throw {@link JsonValueException} when the
  * value is of the wrong type or the requested member, element, or conversion
- * is unavailable. Their messages name the actual and expected types and may
- * carry the path to the offending value.
+ * is unavailable. Their messages name the actual and expected types. When the
+ * value was produced by parsing, the exception also carries the path from the
+ * document root and the value's line and position.
  *
  * <p>The signatures and the behavior of the access and conversion methods
  * follow <a href="https://openjdk.org/jeps/540">JEP 540: Simple JSON API</a>.
@@ -38,7 +39,7 @@ public sealed interface JsonValue
         permits JsonString, JsonNumber, JsonBoolean, JsonNull, JsonObject, JsonArray {
 
     default JsonValue get(String name) {
-        throw new JsonValueException(typeName() + " is not a JsonObject");
+        throw JsonSupport.typeMismatch(this, "JsonObject");
     }
 
     /**
@@ -52,11 +53,11 @@ public sealed interface JsonValue
      * <p>Throws {@link JsonValueException} if this value is not a JSON object.
      */
     default Optional<JsonValue> tryGet(String name) {
-        throw new JsonValueException(typeName() + " is not a JsonObject");
+        throw JsonSupport.typeMismatch(this, "JsonObject");
     }
 
     default JsonValue get(int idx) {
-        throw new JsonValueException(typeName() + " is not a JsonArray");
+        throw JsonSupport.typeMismatch(this, "JsonArray");
     }
 
     /**
@@ -68,39 +69,39 @@ public sealed interface JsonValue
     }
 
     default String asString() {
-        throw new JsonValueException(typeName() + " is not a JsonString");
+        throw JsonSupport.typeMismatch(this, "JsonString");
     }
 
     default int asInt() {
-        throw new JsonValueException(typeName() + " is not a JsonNumber");
+        throw JsonSupport.typeMismatch(this, "JsonNumber");
     }
 
     default long asLong() {
-        throw new JsonValueException(typeName() + " is not a JsonNumber");
+        throw JsonSupport.typeMismatch(this, "JsonNumber");
     }
 
     default double asDouble() {
-        throw new JsonValueException(typeName() + " is not a JsonNumber");
+        throw JsonSupport.typeMismatch(this, "JsonNumber");
     }
 
     default boolean asBoolean() {
-        throw new JsonValueException(typeName() + " is not a JsonBoolean");
+        throw JsonSupport.typeMismatch(this, "JsonBoolean");
     }
 
     default Map<String, JsonValue> asMap() {
-        throw new JsonValueException(typeName() + " is not a JsonObject");
+        throw JsonSupport.typeMismatch(this, "JsonObject");
     }
 
     default List<JsonValue> asList() {
-        throw new JsonValueException(typeName() + " is not a JsonArray");
+        throw JsonSupport.typeMismatch(this, "JsonArray");
     }
 
     /**
      * The simple name of this value's JSON type, e.g. {@code "JsonNumber"}.
      *
      * <p>Resolved by type test rather than {@code getClass().getSimpleName()}
-     * so the name is stable, independent of how a record or singleton was
-     * constructed and of any future subclassing.
+     * so the name is stable, independent of how a value was constructed and of
+     * any future subclassing.
      */
     default String typeName() {
         return switch (this) {
@@ -111,35 +112,5 @@ public sealed interface JsonValue
             case JsonObject ignored -> "JsonObject";
             case JsonArray ignored -> "JsonArray";
         };
-    }
-
-    /**
-     * Structural hash shared by all JSON types, kept consistent with each
-     * type's structural {@code equals}.
-     *
-     * <p>Numbers hash by numeric value, so {@code 1}, {@code 1.0} and
-     * {@code 1e0} hash alike, matching {@code JsonNumber.equals}. Scalars use
-     * a per-type seed so that, for example, {@code JsonBoolean.TRUE} and
-     * {@code JsonNumber 1} do not collide with unrelated structural hashes.
-     */
-    static int hashStruct(JsonValue v) {
-        return switch (v) {
-            case JsonString s -> 31 * s.value().hashCode() + 1;
-            case JsonNumber n -> n.isNegativeZero()
-                    ? Long.hashCode(Double.doubleToRawLongBits(-0.0))
-                    : 31 * n.raw().stripTrailingZeros().hashCode() + 2;
-            case JsonBoolean b -> b.value() ? 1231 : 1237;
-            case JsonNull ignored -> 42;
-            case JsonObject o -> 31 * o.members().hashCode() + 3;
-            case JsonArray a -> 31 * a.elements().hashCode() + 4;
-        };
-    }
-
-    /**
-     * Builds the {@link JsonValueException} for a type mismatch at this value,
-     * naming the actual and the expected JSON type.
-     */
-    static JsonValueException typeMismatch(JsonValue v, String expectedType) {
-        return new JsonValueException(v.typeName() + " is not a " + expectedType);
     }
 }

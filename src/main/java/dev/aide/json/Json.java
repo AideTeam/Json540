@@ -15,6 +15,10 @@ import java.util.SequencedMap;
  * the root value are all rejected with a {@link JsonParseException} that
  * reports the path and location of the error.
  *
+ * <p>String values may contain unpaired surrogates: RFC 8259's grammar permits
+ * them (see RFC 8259 section 8.2), and they are escaped as {@code \\uXXXX} when
+ * generating JSON text.
+ *
  * <p>The exception detail message follows the JEP 540 shape: the specific
  * error, the path from the root to the offending value, and the one-based line
  * and position, for example
@@ -23,21 +27,24 @@ import java.util.SequencedMap;
 public final class Json {
 
     /** Maximum nesting depth accepted by the parser, to bound stack usage. */
-    public static final int MAX_DEPTH = 512;
-
-    /**
-     * Maximum exponent magnitude accepted in a number literal. This bounds the
-     * {@code BigDecimal} that a literal such as {@code 1e999999999} could
-     * otherwise allocate, keeping parsing linear in input size.
-     */
-    public static final int MAX_EXPONENT = 10_000;
+    static final int MAX_DEPTH = 512;
 
     private Json() {
         throw new Error("No instances");
     }
 
     /**
-     * Parses a complete JSON document.
+     * Parses a complete JSON document held in a {@code String}.
+     *
+     * @throws JsonParseException if the text is not a single well-formed RFC 8259
+     *         document
+     */
+    public static JsonValue parse(String s) {
+        return parse((CharSequence) s);
+    }
+
+    /**
+     * Parses a complete JSON document from any {@link CharSequence}.
      *
      * @throws JsonParseException if the text is not a single well-formed RFC 8259
      *         document
@@ -77,6 +84,9 @@ public final class Json {
     }
 
     private static String pretty(JsonValue v, String indent, int depth) {
+        if (depth > MAX_DEPTH) {
+            throw new IllegalArgumentException("Nesting depth exceeds maximum of " + MAX_DEPTH);
+        }
         var pad = indent.repeat(depth);
         var innerPad = indent.repeat(depth + 1);
         return switch (v) {
@@ -135,9 +145,13 @@ public final class Json {
             return v;
         }
 
-        /** Advances one character, keeping the line/column counters current. */
+        /**
+         * Advances one character, keeping the line/column counters current.
+         * A line break is LF or a CR that is not part of a CRLF pair.
+         */
         private void advance() {
-            if (src.charAt(pos) == '\n') {
+            char c = src.charAt(pos);
+            if (c == '\n' || (c == '\r' && (pos + 1 >= src.length() || src.charAt(pos + 1) != '\n'))) {
                 line++;
                 column = 1;
             } else {
@@ -197,22 +211,39 @@ public final class Json {
         }
 
         private JsonValue parseValue() {
-            if (depth > MAX_DEPTH) {
-                throw parseError("Nesting depth exceeds maximum of " + MAX_DEPTH);
-            }
-            return switch (peek()) {
+            char c = peek();
+            int startLine = line;
+            int startColumn = column;
+            String valuePath = currentPath();
+            JsonValue v = switch (c) {
                 case '"' -> parseString();
                 case '{' -> parseObject();
                 case '[' -> parseArray();
-                case 't' -> parseLiteral("true", JsonBoolean.TRUE);
-                case 'f' -> parseLiteral("false", JsonBoolean.FALSE);
-                case 'n' -> parseLiteral("null", JsonNull.INSTANCE);
+                case 't' -> {
+                    parseLiteral("true");
+                    yield new JsonBoolean(true);
+                }
+                case 'f' -> {
+                    parseLiteral("false");
+                    yield new JsonBoolean(false);
+                }
+                case 'n' -> {
+                    parseLiteral("null");
+                    yield new JsonNull();
+                }
                 case '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9' -> parseNumber();
                 default -> throw parseError("Unexpected character " + describe(src.charAt(pos)));
             };
+            if (v instanceof AbstractJsonValue sourced) {
+                sourced.setSource(valuePath == null ? "" : valuePath, startLine, startColumn);
+            }
+            return v;
         }
 
         private JsonValue parseObject() {
+            if (depth >= MAX_DEPTH) {
+                throw parseError("Nesting depth exceeds maximum of " + MAX_DEPTH);
+            }
             depth++;
             expect('{');
             SequencedMap<String, JsonValue> map = new LinkedHashMap<>();
@@ -258,7 +289,7 @@ public final class Json {
                 }
             }
             depth--;
-            return JsonObject.of(map);
+            return new JsonObject(map);
         }
 
         private String enclosingPath() {
@@ -279,6 +310,9 @@ public final class Json {
         }
 
         private JsonValue parseArray() {
+            if (depth >= MAX_DEPTH) {
+                throw parseError("Nesting depth exceeds maximum of " + MAX_DEPTH);
+            }
             depth++;
             expect('[');
             var list = new ArrayList<JsonValue>();
@@ -309,14 +343,13 @@ public final class Json {
                 }
             }
             depth--;
-            return JsonArray.of(list);
+            return new JsonArray(list);
         }
 
         /**
-         * Parses a string literal, decoding escapes. A {@code \\u} escape that
-         * forms a high surrogate followed by a low surrogate escape is decoded
-         * to a single code point; isolated surrogates are rejected because the
-         * resulting text would not survive UTF-8 re-encoding.
+         * Parses a string literal, decoding escapes. Unpaired surrogate code
+         * units are accepted, as RFC 8259's grammar permits them; they are
+         * escaped again when the value is rendered as JSON text.
          */
         private JsonString parseString() {
             expect('"');
@@ -335,16 +368,6 @@ public final class Json {
                     sb.append(parseEscape());
                 } else if (c < 0x20) {
                     throw parseError("Unescaped control character " + describe(c) + " in string");
-                } else if (Character.isHighSurrogate(c)) {
-                    // A literal surrogate pair is already a valid code point.
-                    if (pos + 1 >= src.length() || !Character.isLowSurrogate(src.charAt(pos + 1))) {
-                        throw parseError("Unpaired surrogate " + describe(c) + " in string");
-                    }
-                    sb.append(c).append(src.charAt(pos + 1));
-                    advance();
-                    advance();
-                } else if (Character.isLowSurrogate(c)) {
-                    throw parseError("Unpaired low surrogate " + describe(c) + " in string");
                 } else {
                     sb.append(c);
                     advance();
@@ -357,6 +380,8 @@ public final class Json {
             if (pos >= src.length()) {
                 throw parseError("Unterminated escape sequence");
             }
+            int escLine = line;
+            int escColumn = column;
             char esc = src.charAt(pos);
             advance();
             return switch (esc) {
@@ -367,43 +392,16 @@ public final class Json {
                 case 'r' -> "\r";
                 case 't' -> "\t";
                 case 'u' -> parseUnicodeEscape();
-                default -> {
-                    pos--;
-                    column--;
-                    throw parseError("Illegal escape sequence \\" + esc);
-                }
+                default -> throw parseError("Illegal escape sequence \\" + esc, escLine, escColumn);
             };
         }
 
         /**
-         * Parses the four hex digits after {@code \\u}. A high surrogate is
-         * combined with a following {@code \\uXXXX} low surrogate into one code
-         * point; an unpaired surrogate is rejected.
+         * Parses the four hex digits after {@code \\u}. Any UTF-16 code unit is
+         * accepted, including unpaired surrogates (RFC 8259 section 8.2).
          */
         private String parseUnicodeEscape() {
-            char first = readHex4();
-            if (Character.isHighSurrogate(first)) {
-                if (pos + 1 < src.length() && src.charAt(pos) == '\\' && src.charAt(pos + 1) == 'u') {
-                    int save = pos;
-                    int saveLine = line;
-                    int saveColumn = column;
-                    advance();
-                    advance();
-                    char second = readHex4();
-                    if (Character.isLowSurrogate(second)) {
-                        return new String(Character.toChars(Character.toCodePoint(first, second)));
-                    }
-                    // Not a low surrogate: rewind and report the unpaired high.
-                    pos = save;
-                    line = saveLine;
-                    column = saveColumn;
-                }
-                throw parseError("Unpaired high surrogate escape \\u" + hex4(first) + " in string");
-            }
-            if (Character.isLowSurrogate(first)) {
-                throw parseError("Unpaired low surrogate escape \\u" + hex4(first) + " in string");
-            }
-            return String.valueOf(first);
+            return String.valueOf(readHex4());
         }
 
         private char readHex4() {
@@ -412,7 +410,7 @@ public final class Json {
             }
             int code = 0;
             for (int i = 0; i < 4; i++) {
-                int digit = Character.digit(src.charAt(pos + i), 16);
+                int digit = hexValue(src.charAt(pos + i));
                 if (digit < 0) {
                     throw parseError("Illegal unicode escape sequence");
                 }
@@ -424,20 +422,30 @@ public final class Json {
             return (char) code;
         }
 
-        private static String hex4(char c) {
-            return String.format("%04x", (int) c);
+        private static int hexValue(char c) {
+            if (c >= '0' && c <= '9') {
+                return c - '0';
+            }
+            if (c >= 'a' && c <= 'f') {
+                return c - 'a' + 10;
+            }
+            if (c >= 'A' && c <= 'F') {
+                return c - 'A' + 10;
+            }
+            return -1;
         }
 
         /**
          * Parses a number per RFC 8259:
          * {@code -?(0|[1-9]\\d*)(\\.\\d+)?([eE][+-]?\\d+)?}.
          *
-         * <p>The exponent is bounded by {@link #MAX_EXPONENT} so that the
-         * resulting {@code BigDecimal} is always cheap to build, hash and
-         * compare, regardless of the digits supplied.
+         * <p>Any exponent representable in {@code BigDecimal}'s scale is
+         * accepted; larger exponents are rejected because the underlying type
+         * cannot hold them losslessly.
          */
         private JsonNumber parseNumber() {
             int start = pos;
+            int expStart = -1;
             if (pos < src.length() && src.charAt(pos) == '-') {
                 advance();
             }
@@ -468,35 +476,30 @@ public final class Json {
             }
             if (pos < src.length() && (src.charAt(pos) == 'e' || src.charAt(pos) == 'E')) {
                 advance();
-                boolean negativeExponent = false;
                 if (pos < src.length() && (src.charAt(pos) == '+' || src.charAt(pos) == '-')) {
-                    negativeExponent = src.charAt(pos) == '-';
                     advance();
                 }
-                int expStart = pos;
+                expStart = pos;
                 if (pos >= src.length() || !isDigit(src.charAt(pos))) {
                     throw parseError("Illegal number: exponent must have at least one digit", start);
                 }
-                int magnitude = 0;
                 while (pos < src.length() && isDigit(src.charAt(pos))) {
-                    if (magnitude <= MAX_EXPONENT) {
-                        magnitude = magnitude * 10 + (src.charAt(pos) - '0');
-                    }
                     advance();
                 }
-                if (magnitude > MAX_EXPONENT) {
-                    throw parseError("Number exponent exceeds the maximum magnitude of "
-                            + MAX_EXPONENT, expStart);
-                }
-                if (negativeExponent && magnitude > MAX_DEPTH + MAX_EXPONENT) {
-                    // Cannot occur with MAX_EXPONENT above, but keeps the
-                    // literal's scale within a fixed bound for future edits.
-                    throw parseError("Number exponent too large", expStart);
-                }
             }
-            return JsonNumber.of(src.subSequence(start, pos).toString());        }
+            try {
+                return JsonNumber.of(src.subSequence(start, pos).toString());
+            } catch (JsonParseException e) {
+                // The parser has already checked the grammar, so the only
+                // remaining failure is an exponent outside BigDecimal's range.
+                if (expStart >= 0) {
+                    throw parseError("Number exponent exceeds the supported range", expStart);
+                }
+                throw e;
+            }
+        }
 
-        private JsonValue parseLiteral(String literal, JsonValue ret) {
+        private void parseLiteral(String literal) {
             int start = pos;
             for (int i = 0; i < literal.length(); i++) {
                 if (pos >= src.length() || src.charAt(pos) != literal.charAt(i)) {
@@ -504,7 +507,6 @@ public final class Json {
                 }
                 advance();
             }
-            return ret;
         }
 
         private static boolean isDigit(char c) {
@@ -541,20 +543,21 @@ public final class Json {
          */
         private int[] locate(int at) {
             if (at < 0 || at == pos) {
-                return new int[] {line, column};
+                return new int[]{line, column};
             }
-            int line = 1;
+            int l = 1;
             int col = 1;
             int limit = Math.min(at, src.length());
             for (int i = 0; i < limit; i++) {
-                if (src.charAt(i) == '\n') {
-                    line++;
+                char c = src.charAt(i);
+                if (c == '\n' || (c == '\r' && (i + 1 >= src.length() || src.charAt(i + 1) != '\n'))) {
+                    l++;
                     col = 1;
                 } else {
                     col++;
                 }
             }
-            return new int[] {line, col};
+            return new int[]{l, col};
         }
     }
 }

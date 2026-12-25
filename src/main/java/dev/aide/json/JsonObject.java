@@ -5,6 +5,7 @@ import dev.aide.json.exception.JsonValueException;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.SequencedMap;
 import java.util.stream.Collectors;
@@ -17,9 +18,12 @@ import java.util.stream.Collectors;
  * object with duplicate names is ambiguous and its handling is unpredictable
  * across independent JSON implementations.
  */
-public record JsonObject(SequencedMap<String, JsonValue> members) implements JsonValue {
+public final class JsonObject extends AbstractJsonValue implements JsonValue {
 
-    public JsonObject {
+    private final SequencedMap<String, JsonValue> members;
+
+    public JsonObject(SequencedMap<String, JsonValue> members) {
+        Objects.requireNonNull(members, "members");
         var copy = new LinkedHashMap<String, JsonValue>();
         for (var e : members.entrySet()) {
             var k = e.getKey();
@@ -36,7 +40,7 @@ public record JsonObject(SequencedMap<String, JsonValue> members) implements Jso
             }
             copy.put(k, v);
         }
-        members = Collections.unmodifiableSequencedMap(copy);
+        this.members = Collections.unmodifiableSequencedMap(copy);
     }
 
     /**
@@ -50,19 +54,31 @@ public record JsonObject(SequencedMap<String, JsonValue> members) implements Jso
         return new JsonObject(new LinkedHashMap<>(m));
     }
 
+    /** Returns the members of this object, in document order. */
+    public SequencedMap<String, JsonValue> members() {
+        return members;
+    }
+
     @Override
     public JsonValue get(String name) {
+        Objects.requireNonNull(name, "name");
         var v = members.get(name);
         if (v == null) {
-            throw new JsonValueException("JsonObject does not contain member " + JsonEscape.quote(name));
+            // The path points at the missing member; the location is the
+            // object's own start because the member has no location.
+            var path = (sourcePath() == null ? "" : sourcePath()) + "{" + name;
+            throw new JsonValueException(
+                    "JsonObject does not contain member " + JsonEscape.quote(name),
+                    path, sourceLine(), sourcePosition());
         }
         return v;
     }
 
     @Override
     public Optional<JsonValue> tryGet(String name) {
-        // The canonical constructor rejects null values, so a mapping present
-        // in the map is never null; an absent name is the only empty case.
+        Objects.requireNonNull(name, "name");
+        // The constructor rejects null values, so a mapping present in the map
+        // is never null; an absent name is the only empty case.
         return members.containsKey(name) ? Optional.of(members.get(name)) : Optional.empty();
     }
 
@@ -73,20 +89,23 @@ public record JsonObject(SequencedMap<String, JsonValue> members) implements Jso
 
     @Override
     public boolean equals(Object o) {
-        return this == o || (o instanceof JsonObject(
-                SequencedMap<String, JsonValue> members1
-        ) && members.equals(members1));
+        return this == o || (o instanceof JsonObject other && members.equals(other.members));
     }
 
     @Override
     public int hashCode() {
-        return JsonValue.hashStruct(this);
+        return JsonSupport.hashStruct(this);
     }
 
     @Override
     public String toString() {
-        return members.entrySet().stream()
-                .map(e -> JsonEscape.quote(e.getKey()) + ":" + e.getValue())
-                .collect(Collectors.joining(",", "{", "}"));
+        JsonSupport.enterContainerToString();
+        try {
+            return members.entrySet().stream()
+                    .map(e -> JsonEscape.quote(e.getKey()) + ":" + e.getValue())
+                    .collect(Collectors.joining(",", "{", "}"));
+        } finally {
+            JsonSupport.exitContainerToString();
+        }
     }
 }

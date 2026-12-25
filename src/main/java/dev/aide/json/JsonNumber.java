@@ -6,6 +6,7 @@ import dev.aide.json.exception.JsonValueException;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.Objects;
+import java.util.regex.Pattern;
 
 /**
  * A JSON number, held losslessly as a {@link BigDecimal}.
@@ -31,7 +32,14 @@ import java.util.Objects;
  * exception, per IEEE 754 and JEP 540: it is distinct from positive zero, and
  * {@link #asDouble()} returns {@code -0.0} for it.
  */
-public record JsonNumber(BigDecimal raw, boolean negativeZero) implements JsonValue {
+public final class JsonNumber extends AbstractJsonValue implements JsonValue {
+
+    /** The RFC 8259 number grammar, used to validate {@link #of(String)}. */
+    private static final Pattern JSON_NUMBER = Pattern.compile(
+            "-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?");
+
+    private final BigDecimal raw;
+    private final boolean negativeZero;
 
     /**
      * Creates a number from a {@link BigDecimal}; {@code -0.0} is not
@@ -42,10 +50,14 @@ public record JsonNumber(BigDecimal raw, boolean negativeZero) implements JsonVa
         this(raw, false);
     }
 
-    public JsonNumber {
-        Objects.requireNonNull(raw, "raw");
+    /**
+     * Creates a number from a {@link BigDecimal}, optionally marking it as
+     * negative zero.
+     */
+    public JsonNumber(BigDecimal raw, boolean negativeZero) {
+        this.raw = Objects.requireNonNull(raw, "raw");
         // Only a zero value can be negative zero.
-        negativeZero = negativeZero && raw.signum() == 0;
+        this.negativeZero = negativeZero && raw.signum() == 0;
     }
 
     /**
@@ -55,11 +67,15 @@ public record JsonNumber(BigDecimal raw, boolean negativeZero) implements JsonVa
      */
     public static JsonNumber of(String num) {
         Objects.requireNonNull(num, "num");
+        if (!JSON_NUMBER.matcher(num).matches()) {
+            throw new JsonParseException("Not a valid JSON number: " + num);
+        }
         try {
             var raw = new BigDecimal(num);
-            return new JsonNumber(raw, num.stripLeading().startsWith("-") && raw.signum() == 0);
+            return new JsonNumber(raw, num.startsWith("-") && raw.signum() == 0);
         } catch (NumberFormatException e) {
-            throw new JsonParseException("Not a valid JSON number: " + num, null, -1, -1, e);
+            // Lexically valid but outside the exponent range BigDecimal can hold.
+            throw new JsonParseException("JSON number out of range: " + num, null, -1, -1, e);
         }
     }
 
@@ -99,8 +115,18 @@ public record JsonNumber(BigDecimal raw, boolean negativeZero) implements JsonVa
         return new JsonNumber(Objects.requireNonNull(v, "v"));
     }
 
+    /** The underlying numeric value. */
+    public BigDecimal raw() {
+        return raw;
+    }
+
     /** Whether this value is negative zero. */
     public boolean isNegativeZero() {
+        return negativeZero;
+    }
+
+    /** Whether this value is negative zero. */
+    public boolean negativeZero() {
         return negativeZero;
     }
 
@@ -139,44 +165,18 @@ public record JsonNumber(BigDecimal raw, boolean negativeZero) implements JsonVa
         // out-of-range magnitudes to infinity, and the value is finite by
         // construction, so any infinite result is a range violation.
         if (Double.isInfinite(d)) {
-            throw new JsonValueException("JsonNumber " + raw + " is out of range for double");
+            throw outOfRange("double");
         }
         return d;
     }
 
-    /**
-     * Returns the value as a {@code BigInteger} if it is mathematically
-     * integral, regardless of whether it fits in a {@code long}.
-     *
-     * @throws JsonValueException if the value has a fractional part
-     */
-    public BigInteger asBigInteger() {
-        var v = exactIntegral();
-        if (v == null) {
-            throw notIntegral("BigInteger");
-        }
-        return v.toBigIntegerExact();
-    }
-
-    /**
-     * Returns the value as a {@code BigDecimal} without loss of precision.
-     *
-     * <p>JEP 540 deliberately omits an {@code asBigDecimal} conversion method
-     * from the {@code JsonValue} interface and recommends
-     * {@code new BigDecimal(jsonNumber.toString())}. This accessor is kept
-     * only as a non-interface convenience and returns the value already held.
-     */
-    public BigDecimal asBigDecimal() {
-        return raw;
-    }
-
     private JsonValueException notIntegral(String target) {
-        return new JsonValueException("JsonNumber " + raw.toPlainString()
+        return error("JsonNumber " + raw
                 + " cannot be converted to " + target + " exactly: not integral");
     }
 
     private JsonValueException outOfRange(String target) {
-        return new JsonValueException("JsonNumber " + raw.toPlainString()
+        return error("JsonNumber " + raw
                 + " cannot be converted to " + target + " exactly: out of range");
     }
 
@@ -204,38 +204,36 @@ public record JsonNumber(BigDecimal raw, boolean negativeZero) implements JsonVa
 
     @Override
     public boolean equals(Object o) {
-        if (!(o instanceof JsonNumber(BigDecimal raw1, boolean zero))) {
+        if (!(o instanceof JsonNumber other)) {
             return false;
         }
         // Negative zero is equal only to negative zero; all other values
         // compare by numeric value, so 1, 1.0 and 1e0 are equal.
-        if (negativeZero || zero) {
-            return negativeZero && zero;
+        if (negativeZero || other.negativeZero) {
+            return negativeZero && other.negativeZero;
         }
-        return raw.compareTo(raw1) == 0;
+        return raw.compareTo(other.raw) == 0;
     }
 
     @Override
     public int hashCode() {
-        return JsonValue.hashStruct(this);
+        return JsonSupport.hashStruct(this);
     }
 
     /**
      * Returns this number in a form that is valid JSON text and round-trips
      * numerically through {@link Json#parse(CharSequence)}.
      *
-     * <p>Integral values print without a fractional part or exponent
-     * ({@code 1.0} prints as {@code 1}); negative zero prints as {@code -0}
-     * so its sign survives a round trip; other values use
-     * {@link BigDecimal#toString()}, whose exponent form ({@code 1E+3}) is
-     * still valid JSON.
+     * <p>Negative zero prints as {@code -0.0} so its sign survives a round
+     * trip; every other value uses {@link BigDecimal#toString()}, whose
+     * exponent form ({@code 1E+3}) is valid JSON. This keeps generation cheap
+     * even for values with very large exponents.
      */
     @Override
     public String toString() {
         if (negativeZero) {
             return "-0.0";
         }
-        var integral = exactIntegral();
-        return integral != null ? integral.toBigIntegerExact().toString() : raw.toString();
+        return raw.toString();
     }
 }

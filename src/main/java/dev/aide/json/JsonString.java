@@ -4,15 +4,26 @@ import java.util.Objects;
 
 /**
  * A JSON string.
+ *
+ * <p>The value may contain unpaired surrogates, which RFC 8259 permits in the
+ * grammar. Such characters are escaped as {@code \\uXXXX} when generating JSON
+ * text, so the output remains parsable.
  */
-public record JsonString(String value) implements JsonValue {
+public final class JsonString extends AbstractJsonValue implements JsonValue {
 
-    public JsonString {
-        Objects.requireNonNull(value, "value");
+    private final String value;
+
+    public JsonString(String value) {
+        this.value = Objects.requireNonNull(value, "value");
     }
 
     public static JsonString of(String value) {
         return new JsonString(value);
+    }
+
+    /** Returns the Java string represented by this JSON string. */
+    public String value() {
+        return value;
     }
 
     @Override
@@ -22,12 +33,12 @@ public record JsonString(String value) implements JsonValue {
 
     @Override
     public boolean equals(Object o) {
-        return this == o || (o instanceof JsonString(String value1) && value.equals(value1));
+        return this == o || (o instanceof JsonString s && value.equals(s.value));
     }
 
     @Override
     public int hashCode() {
-        return JsonValue.hashStruct(this);
+        return JsonSupport.hashStruct(this);
     }
 
     @Override
